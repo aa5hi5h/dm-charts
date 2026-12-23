@@ -11,6 +11,7 @@ import { ema, heikinAshi, sma } from '@/lib/indicators';
 import { useLive, useLiveScopes } from '@/lib/live';
 import { byId } from '@/lib/markets';
 import { applyTick, stats24h, useBars } from '@/hooks/useBars';
+import { useVolumeProfile, useWalls } from '@/hooks/useOrderflow';
 import { useApp } from '@/store/useApp';
 import { useTheme } from '@/theme/useTheme';
 import { Badge, Button, IconButton, PressableScale, Text } from '@/ui';
@@ -31,11 +32,11 @@ export default function ChartScreen() {
   const r = useRouter();
   const ins = useSafeAreaInsets();
   const app = useApp(useShallow((s) => ({
-    marketId: s.marketId, tf: s.tf, showVolume: s.showVolume, showDom: s.showDom, sma20: s.sma20, ema50: s.ema50, tool: s.tool, hlines: s.hlines,
+    marketId: s.marketId, tf: s.tf, showVolume: s.showVolume, showDom: s.showDom, sma20: s.sma20, ema50: s.ema50, heatmap: s.heatmap, vprofile: s.vprofile, tool: s.tool, hlines: s.hlines,
     focus: s.focus, watchlist: s.watchlist, chartType: s.chartType, magnet: s.magnet, alerts: s.alerts,
     set: s.set, addLine: s.addLine, toggleWatch: s.toggleWatch, setTf: s.setTf,
   })));
-  const { marketId, tf, showVolume, showDom, sma20, ema50, tool, hlines, focus, watchlist, chartType, magnet, alerts } = app;
+  const { marketId, tf, showVolume, showDom, sma20, ema50, heatmap, vprofile, tool, hlines, focus, watchlist, chartType, magnet, alerts } = app;
   const market = byId(marketId);
   const alertPrices = useMemo(() => alerts.filter((a) => a.marketId === market.id).map((a) => a.price), [alerts, market.id]);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -69,6 +70,11 @@ export default function ChartScreen() {
   const up = (st?.pct ?? 0) >= 0;
   const starred = watchlist.includes(market.id);
   const domW = showDom ? 118 : 0;
+  const walls = useWalls(market, heatmap);
+  const profile = useVolumeProfile(market, vprofile, last?.c ?? 0);
+  // say why a switched-on indicator isn't visible yet
+  const feedNotes = ([['Heatmap', walls], ['Volume profile', profile]] as const).flatMap(([name, f]) =>
+    f.loading ? [`${name}: loading…`] : f.error ? [`${name}: can’t load, retrying`] : f.empty ? [`${name}: no data for ${market.asset.toUpperCase()}`] : []);
 
   return (
     <View style={{ flex: 1, backgroundColor: t.background, paddingTop: focus ? ins.top : ins.top + 4 }}>
@@ -109,6 +115,7 @@ export default function ChartScreen() {
               <Chart
                 bars={shown} lastPrice={last?.c} type={chartType === 'line' || chartType === 'area' ? chartType : 'candles'} tf={tf} width={box.w - domW} height={box.h} sma={smaS} ema={emaS} showVolume={showVolume}
                 hlines={hlines[market.id]} tool={tool} magnet={magnet} alerts={alertPrices} onPlaceLine={app.addLine} onCrosshair={setCross} latestKey={latestKey}
+                walls={walls.data} profile={profile.data}
               />
             </Animated.View>
           )}
@@ -138,6 +145,11 @@ export default function ChartScreen() {
               <IconButton size={34} icon={ChevronsRight} label="Go to latest price" tone="card" onPress={() => setLatestKey((k) => k + 1)} />
               <IconButton size={34} icon={showVolume ? Eye : EyeOff} label="Toggle volume" tone="card" onPress={() => app.set({ showVolume: !showVolume })} />
             </Animated.View>
+          )}
+          {tool === 'cursor' && bars.length > 0 && feedNotes.length > 0 && (
+            <View pointerEvents="none" style={{ position: 'absolute', top: 8, left: 8, gap: 4, alignItems: 'flex-start' }}>
+              {feedNotes.map((note) => <Badge key={note} label={note} />)}
+            </View>
           )}
           {tool === 'ruler' && <View style={{ position: 'absolute', bottom: 120, right: 66 }}><RulerBar /></View>}
           {tool !== 'cursor' && (

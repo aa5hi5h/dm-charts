@@ -44,10 +44,12 @@ const ttlFor = (path) =>
   path.startsWith('/live/tickers') ? 800 :
   path.startsWith('/api/orderflow/last-bars') ? 2000 :
   path.startsWith('/forex/symbols') ? 300_000 :
+  path.startsWith('/api/orderflow/hm-bars') ? 30_000 :   // large payload, 30-minute columns
+  path.startsWith('/api/orderflow/volume-profile') ? 15_000 :
   path.startsWith('/coinbase/') ? 1000 : 5000;
 
-async function upstreamFetch(url) {
-  const r = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(10_000) });
+async function upstreamFetch(url, timeoutMs = 10_000) {
+  const r = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
   return { status: r.status, body: await r.text(), type: r.headers.get('content-type') ?? 'application/json' };
 }
 
@@ -68,7 +70,7 @@ app.get(/^\/(api|live|forex|coinbase)(\/.*)?$/, async (req, res) => {
   try {
     const hit = await cacheGet(key);
     if (hit) return res.set({ 'content-type': 'application/json', 'x-cache': 'HIT' }).send(hit);
-    const u = await upstreamFetch(target);
+    const u = await upstreamFetch(target, req.path.startsWith('/api/orderflow/hm-bars') ? 25_000 : 10_000);
     if (u.status === 200) await cacheSet(key, u.body, ttlFor(req.path));
     res.status(u.status).set({ 'content-type': u.type, 'x-cache': 'MISS' }).send(u.body);
   } catch (e) {

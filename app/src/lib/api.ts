@@ -1,6 +1,7 @@
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import type { Market } from './markets';
+import type { ProfileResp, Walls } from './orderflow';
 
 export type Bar = { ts: number; o: number; h: number; l: number; c: number; v: number; sell_v?: number };
 export type Ticker = { s: string; c: number; t: number; v: number };
@@ -59,3 +60,13 @@ export async function fetchBook(product: string): Promise<{ bids: BookLevel[]; a
   const f = (a: string[][]) => a.map(([p, s]) => ({ price: +p, size: +s }));
   return { bids: f(j.bids), asks: f(j.asks) };
 }
+
+/* ---------- order flow ---------- */
+export const fetchVolumeProfile = (asset: string, row: number, signal?: AbortSignal) =>
+  get<ProfileResp>(`/api/orderflow/volume-profile?asset=${asset}&days=1&source=bybit&row=${row}`, signal);
+
+// Liquidity walls aggregated across venues: 30-minute columns, 1440 of them (30 days).
+const WALL_PARAMS = 'tf=1800&limit=1440&source=agg&venues=binance%2Cbybit%2Cokx&fmt=walls&strength=0.97&contrast=2.5&life_ms=7200000&gap_ms=3600000';
+export const fetchWalls = (asset: string, signal?: AbortSignal) =>
+  get<{ walls?: Walls }>(`/api/orderflow/hm-bars?asset=${asset}&${WALL_PARAMS}`, signal)
+    .then((j): Walls => j.walls ?? { t0: 0, colMs: 1800000, cols: 0, segs: [] });

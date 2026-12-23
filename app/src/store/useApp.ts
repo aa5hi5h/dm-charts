@@ -16,6 +16,8 @@ type State = {
   showDom: boolean;
   sma20: boolean;
   ema50: boolean;
+  heatmap: boolean;
+  vprofile: boolean;
   tool: Tool;
   hlines: Record<string, Drawing[]>;
   focus: boolean;
@@ -42,7 +44,7 @@ export const useApp = create<State>()(
   persist(
     (set, get) => ({
       marketId: 'btc:bybit', tf: 300, watchlist: DEFAULT_WATCHLIST, recents: [],
-      showVolume: true, showDom: false, sma20: false, ema50: false, tool: 'cursor', hlines: {}, focus: false, magnet: false, alerts: [],
+      showVolume: true, showDom: false, sma20: false, ema50: false, heatmap: false, vprofile: false, tool: 'cursor', hlines: {}, focus: false, magnet: false, alerts: [],
       pinnedTf: DEFAULT_PINNED, toolPos: { x: 8, y: 110 },
       toggleTf: (sec) => set((s) => ({ pinnedTf: s.pinnedTf.includes(sec) ? s.pinnedTf.filter((x) => x !== sec) : [...s.pinnedTf, sec].sort((a, b) => a - b) })),
       addAlert: (a) => { const id = `${Date.now()}`; set({ alerts: [...get().alerts, { ...a, id }] }); return id; },
@@ -68,7 +70,7 @@ export const useApp = create<State>()(
     {
       name: 'dmcharts-v1',
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: (s) => ({ marketId: s.marketId, tf: s.tf, watchlist: s.watchlist, recents: s.recents, showVolume: s.showVolume, showDom: s.showDom, sma20: s.sma20, ema50: s.ema50, chartType: s.chartType, magnet: s.magnet, alerts: s.alerts, pinnedTf: s.pinnedTf, toolPos: s.toolPos, hlines: s.hlines }),
+      partialize: (s) => ({ marketId: s.marketId, tf: s.tf, watchlist: s.watchlist, recents: s.recents, showVolume: s.showVolume, showDom: s.showDom, sma20: s.sma20, ema50: s.ema50, heatmap: s.heatmap, vprofile: s.vprofile, chartType: s.chartType, magnet: s.magnet, alerts: s.alerts, pinnedTf: s.pinnedTf, toolPos: s.toolPos, hlines: s.hlines }),
     },
   ),
 );

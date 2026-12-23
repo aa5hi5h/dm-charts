@@ -10,6 +10,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import type { Bar } from '@/lib/api';
 import { indexToTs, tsToIndex, type Drawing, type Pt, type Shape } from '@/lib/drawings';
 import { fmtDateTime, fmtPrice, fmtTime, niceTicks } from '@/lib/format';
+import { profileLevels, type Profile, type Walls } from '@/lib/orderflow';
 import { CARD_W, RulerCard } from '@/components/Ruler';
 import { useTheme } from '@/theme/useTheme';
 
@@ -19,6 +20,14 @@ const PAD_BARS = 5; // empty slots right of the latest candle
 const MIN_CNT = 20;
 const MAX_CNT = 300;
 const BLUE = '#3B82F6';
+const POC = '#06B6D4';
+// heatmap ramp, weakest to strongest wall (size relative to the server's threshold)
+const HEAT = [
+  { from: 0, dark: '#7C3AED55', light: '#7C3AED40' },
+  { from: 0.85, dark: '#EA580C77', light: '#F9731666' },
+  { from: 1.15, dark: '#F59E0BAA', light: '#D9770699' },
+  { from: 1.6, dark: '#FDE047DD', light: '#B45309CC' },
+];
 
 type Props = {
   bars: Bar[];
@@ -39,9 +48,11 @@ type Props = {
   onPlaceLine?: (d: Drawing) => void;
   onCrosshair?: (b: Bar | null) => void;
   latestKey?: number; // bump to glide back to the newest candle
+  walls?: Walls; // liquidity heatmap, drawn behind the candles
+  profile?: Profile; // volume profile, drawn against the price axis
 };
 
-function ChartImpl({ bars, tf, width, height, compact, initialCount, sma, ema, showVolume = true, type = 'candles', lastPrice, hlines = [], tool = 'cursor', magnet, alerts = [], onPlaceLine, onCrosshair, latestKey = 0 }: Props) {
+function ChartImpl({ bars, tf, width, height, compact, initialCount, sma, ema, showVolume = true, type = 'candles', lastPrice, hlines = [], tool = 'cursor', magnet, alerts = [], onPlaceLine, onCrosshair, latestKey = 0, walls, profile }: Props) {
   const t = useTheme();
   const n = bars.length;
   const axisW = compact ? 0 : AXIS_W;
@@ -193,6 +204,66 @@ function ChartImpl({ bars, tf, width, height, compact, initialCount, sma, ema, s
     return { lineP, areaP, min, max, y, ox, uw, ub, dw, db, uv, dv, smaP, emaP };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bars, view, plotW, plotH, showVolume, sma, ema, type]);
+  /* ---- order-flow layers ---- */
+  // Walls are anchored to time and price, so they pan and zoom with the candles.
+  const heat = useMemo(() => {
+    const paths = HEAT.map(() => '');
+    if (!walls || !n) return paths;
+    const left = 0, right = (cnt + 2) * barW;
+    // left edge of the candle that starts at `ts`, clipped to just past the latest candle
+    const xAt = (ts: number) => g.ox + (Math.min(n, tsToIndex(bars, ts, tf)) - lo) * barW;
+    for (const s of walls.segs) {
+      const yTop = g.y(s.price + s.rowH / 2), yBot = g.y(s.price - s.rowH / 2);
+      if (yBot < 0 || yTop > plotH) continue;
+      if (xAt(walls.t0 + s.c0 * walls.colMs) > right || xAt(walls.t0 + (s.c1 + 1) * walls.colMs) < left) continue;
+      const h = Math.max(1.5, yBot - yTop);
+      const level = (size: number) => HEAT.reduce((best, c, i) => (size / s.thr >= c.from ? i : best), 0);
+      // neighbouring columns of equal strength merge into one rectangle
+      for (let a = 0; a < s.sizes.length; ) {
+        const lv = level(s.sizes[a]);
+        let b = a + 1;
+        while (b < s.sizes.length && level(s.sizes[b]) === lv) b++;
+        const x0 = Math.max(left, xAt(walls.t0 + (s.c0 + a) * walls.colMs));
+        const x1 = Math.min(right, xAt(walls.t0 + (s.c0 + b) * walls.colMs));
+        if (x1 > x0) paths[lv] += `M${x0.toFixed(1)} ${yTop.toFixed(1)}h${(x1 - x0).toFixed(1)}v${h.toFixed(1)}h${(x0 - x1).toFixed(1)}Z`;
+        a = b;
+      }
+    }
+    return paths;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [walls, g, bars, tf]);
+
+  const levels = useMemo(() => (profile ? profileLevels(profile) : null), [profile]);
+  // Rows are re-binned to at least 3px so they stay legible at any price scale.
+  const vp = useMemo(() => {
+    if (!profile?.rows.length || !levels || compact) return null;
+    const pxPerRow = Math.abs(g.y(0) - g.y(profile.row));
+    if (!(pxPerRow > 0)) return null;
+    const step = profile.row * Math.max(1, Math.ceil(3 / pxPerRow));
+    const bins = new Map<number, { buy: number; sell: number }>();
+    for (const r of profile.rows) {
+      const key = Math.floor((r.price + profile.row / 2) / step);
+      const cur = bins.get(key);
+      if (cur) { cur.buy += r.buy; cur.sell += r.sell; } else bins.set(key, { buy: r.buy, sell: r.sell });
+    }
+    const max = Math.max(...[...bins.values()].map((v) => v.buy + v.sell));
+    const maxW = plotW * 0.3;
+    const out = { buy: '', sell: '', buyVA: '', sellVA: '' };
+    const rect = (x: number, y: number, w: number, h: number) => `M${x.toFixed(1)} ${y.toFixed(1)}h${w.toFixed(1)}v${h.toFixed(1)}h${(-w).toFixed(1)}Z`;
+    for (const [key, v] of bins) {
+      const yTop = g.y((key + 1) * step), yBot = g.y(key * step);
+      if (yBot < 0 || yTop > plotH || !(max > 0)) continue;
+      const h = Math.max(1, yBot - yTop - 1);
+      const wb = (v.buy / max) * maxW, ws = (v.sell / max) * maxW;
+      const mid = (key + 0.5) * step;
+      const inVA = mid >= levels.val && mid <= levels.vah;
+      const sell = rect(plotW - ws, yTop, ws, h), buy = rect(plotW - ws - wb, yTop, wb, h);
+      if (inVA) { out.sellVA += sell; out.buyVA += buy; } else { out.sell += sell; out.buy += buy; }
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile, levels, g, plotW, plotH, compact]);
+
   // screen point -> (candle time, price); magnet snaps to the nearest O/H/L/C
   const toPt = (x: number, y: number): Pt => {
     const top = 6, padB = showVolume ? plotH * 0.2 : 8, h = plotH - top - padB;
@@ -268,6 +339,7 @@ function ChartImpl({ bars, tf, width, height, compact, initialCount, sma, ema, s
                   <SvgText x={g.ox + (k + 0.5) * barW} y={plotH + 15} fontSize={10.5} fill={t.mutedForeground} textAnchor="middle">{fmtTime(bars[idxOf(k)].ts, tf)}</SvgText>
                 </G>
               ))}
+              {heat.map((d, i) => !!d && <Path key={i} d={d} fill={t.isDark ? HEAT[i].dark : HEAT[i].light} />)}
               <Path d={g.uv} fill={t.up + '55'} />
               <Path d={g.dv} fill={t.down + '55'} />
               <Path d={g.uw} stroke={t.up} strokeWidth={1} />
@@ -287,6 +359,20 @@ function ChartImpl({ bars, tf, width, height, compact, initialCount, sma, ema, s
         </View>
         {/* static overlay: axis, last price, drawings, crosshair */}
         <Svg width={width} height={height} style={{ position: 'absolute', left: 0, top: 0 }} pointerEvents="none">
+          {vp && levels && (
+            <>
+              <Path d={vp.buy} fill={t.up + '30'} />
+              <Path d={vp.sell} fill={t.down + '30'} />
+              <Path d={vp.buyVA} fill={t.up + '66'} />
+              <Path d={vp.sellVA} fill={t.down + '66'} />
+              {([['VAH', levels.vah], ['POC', levels.poc + (profile?.row ?? 0) / 2], ['VAL', levels.val]] as const).map(([name, p]) => g.y(p) > 8 && g.y(p) < plotH && (
+                <G key={name}>
+                  <Line x1={0} x2={plotW} y1={g.y(p)} y2={g.y(p)} stroke={POC} strokeWidth={name === 'POC' ? 1.2 : 0.8} strokeDasharray={name === 'POC' ? undefined : '2,4'} />
+                  <SvgText x={4} y={g.y(p) - 3} fontSize={9.5} fontWeight="700" fill={POC}>{name} {fmtPrice(p)}</SvgText>
+                </G>
+              ))}
+            </>
+          )}
           {!compact && ticks.map((p) => <SvgText key={p} x={plotW + axisW / 2} y={g.y(p) + 4} fontSize={10.5} fill={t.mutedForeground} textAnchor="middle">{fmtPrice(p)}</SvgText>)}
           {last && g.y(lastC) > 0 && g.y(lastC) < plotH && (
             <>
