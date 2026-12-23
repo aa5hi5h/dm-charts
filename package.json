@@ -1,0 +1,14 @@
+{
+  "name": "dm-charts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DM Charts — mobile charting app (Expo) + data proxy",
+  "scripts": {
+    "setup": "npm --prefix server install && npm --prefix app install",
+    "start": "docker compose up -d --build && npm --prefix app start",
+    "start:local": "npm --prefix server install --silent && npm --prefix app install --silent && npx --yes concurrently -k -n proxy,expo -c teal,magenta \"npm --prefix server start\" \"npm --prefix app start\"",
+    "proxy": "npm --prefix server start",
+    "stop": "docker compose down",
+    "typecheck": "npm --prefix app run typecheck"
+  }
+}

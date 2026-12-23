@@ -1,0 +1,15 @@
+# `npm start` brings this up, then launches Expo.
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports: ["6379:6379"]
+    restart: unless-stopped
+  proxy:
+    build: ./server
+    environment:
+      PORT: "8787"
+      REDIS_URL: redis://redis:6379
+    ports: ["8787:8787"]
+    depends_on: [redis]
+    restart: unless-stopped
