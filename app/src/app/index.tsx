@@ -1,24 +1,28 @@
-import { useRouter } from 'expo-router';
-import { Bell, Bookmark, LayoutGrid, Maximize2, Minimize2, BookOpen, Eye, EyeOff, Timer } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
-import { ActivityIndicator, ScrollView, View } from 'react-native';
-import Animated, { Easing, FadeIn } from 'react-native-reanimated';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { Bell, Bookmark, LayoutGrid, Maximize2, Minimize2, BookOpen, ChevronsRight, Eye, EyeOff } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, View } from 'react-native';
+import Animated, { Easing, FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useShallow } from 'zustand/react/shallow';
 import { BASE, type Bar } from '@/lib/api';
 import { fmtCompact, fmtPct, fmtPrice } from '@/lib/format';
 import { ema, heikinAshi, sma } from '@/lib/indicators';
 import { useLive, useLiveScopes } from '@/lib/live';
-import { byId, TIMEFRAMES } from '@/lib/markets';
+import { byId } from '@/lib/markets';
 import { applyTick, stats24h, useBars } from '@/hooks/useBars';
 import { useApp } from '@/store/useApp';
 import { useTheme } from '@/theme/useTheme';
-import { Badge, Button, Chip, IconButton, PressableScale, Text } from '@/ui';
+import { Badge, Button, IconButton, PressableScale, Text } from '@/ui';
 import { BottomBar } from '@/components/BottomBar';
 import { Chart } from '@/components/Chart';
 import { DomPanel } from '@/components/DomPanel';
 import { DrawToolbar } from '@/components/DrawToolbar';
 import { RulerBar } from '@/components/Ruler';
 import { Logo } from '@/components/Logo';
+import { ChartRow } from '@/components/ChartRow';
+import { RollingNumber } from '@/components/RollingNumber';
+import { TimeframeSheet } from '@/components/TimeframeSheet';
 
 const FADE = FadeIn.duration(220).easing(Easing.bezier(0.23, 1, 0.32, 1));
 
@@ -26,11 +30,31 @@ export default function ChartScreen() {
   const t = useTheme();
   const r = useRouter();
   const ins = useSafeAreaInsets();
-  const app = useApp();
+  const app = useApp(useShallow((s) => ({
+    marketId: s.marketId, tf: s.tf, showVolume: s.showVolume, showDom: s.showDom, sma20: s.sma20, ema50: s.ema50, tool: s.tool, hlines: s.hlines,
+    focus: s.focus, watchlist: s.watchlist, chartType: s.chartType, magnet: s.magnet, alerts: s.alerts,
+    set: s.set, addLine: s.addLine, toggleWatch: s.toggleWatch, setTf: s.setTf,
+  })));
   const { marketId, tf, showVolume, showDom, sma20, ema50, tool, hlines, focus, watchlist, chartType, magnet, alerts } = app;
   const market = byId(marketId);
+  const alertPrices = useMemo(() => alerts.filter((a) => a.marketId === market.id).map((a) => a.price), [alerts, market.id]);
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [cross, setCross] = useState<Bar | null>(null);
+
+  // eye and "latest" buttons show while the chart is touched, then fade out
+  const [controls, setControls] = useState(false);
+  const hideT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearHide = () => { if (hideT.current) clearTimeout(hideT.current); };
+  const wake = () => { clearHide(); setControls(true); };
+  const sleepSoon = () => { clearHide(); hideT.current = setTimeout(() => setControls(false), 2500); };
+  useEffect(() => clearHide, []);
+  // coming back to this screen, or tapping ">>", glides to the newest candle
+  const [latestKey, setLatestKey] = useState(0);
+  useFocusEffect(useCallback(() => { setLatestKey((k) => k + 1); }, []));
+  const [tfOpen, setTfOpen] = useState(false);
+  const closeTf = useCallback(() => setTfOpen(false), []);
+  const openTf = useCallback(() => setTfOpen(true), []);
+  const [footerH, setFooterH] = useState(120);
 
   useLiveScopes([market.scope]);
   const tick = useLive((s) => s.ticks[market.scope]);
@@ -50,15 +74,17 @@ export default function ChartScreen() {
     <View style={{ flex: 1, backgroundColor: t.background, paddingTop: focus ? ins.top : ins.top + 4 }}>
       {!focus && (
         <View style={{ paddingHorizontal: 16, paddingBottom: 6 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Logo size={26} />
-            <PressableScale onPress={() => r.push('/search')} style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flex: 1 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginRight: -6 }}>
+            <View style={{ flex: 1, alignItems: 'flex-start' }}>
+            <PressableScale onPress={() => r.push('/search')} style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
               <Text variant="h2" style={{ fontWeight: '800', fontSize: 20 }}>{market.asset.toUpperCase()}</Text>
-              <Text variant="h2" color={cross ? t.foreground : up ? t.up : t.down} style={{ fontSize: 20, fontVariant: ['tabular-nums'] }}>{fmtPrice(cross?.c ?? price)}</Text>
+              <RollingNumber key={`${market.id}${cross ? 'x' : ''}`} value={cross?.c ?? price} size={19} color={cross ? t.foreground : up ? t.up : t.down} />
             </PressableScale>
-            <IconButton icon={Bookmark} label="Add to watchlist" active={starred} onPress={() => app.toggleWatch(market.id)} />
-            <IconButton icon={LayoutGrid} label="Multi-chart grid" onPress={() => r.push('/grid')} />
-            <IconButton icon={Maximize2} label="Focus mode" onPress={() => app.set({ focus: true })} />
+            </View>
+            <IconButton size={34} icon={Bell} label="Price alerts" onPress={() => r.push('/alert')} />
+            <IconButton size={34} icon={Bookmark} label="Add to watchlist" active={starred} onPress={() => app.toggleWatch(market.id)} />
+            <IconButton size={34} icon={LayoutGrid} label="Multi-chart grid" onPress={() => r.push('/grid')} />
+            <IconButton size={34} icon={Maximize2} label="Focus mode" onPress={() => app.set({ focus: true })} />
           </View>
           {cross ? (
             <Text variant="small" style={{ fontVariant: ['tabular-nums'], marginTop: 2 }} muted>
@@ -77,12 +103,12 @@ export default function ChartScreen() {
       )}
 
       <View style={{ flex: 1, flexDirection: 'row' }} onLayout={(e) => setBox({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })}>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1 }} onTouchStart={wake} onTouchEnd={sleepSoon} onTouchCancel={sleepSoon}>
           {box.w > 0 && bars.length > 0 && (
             <Animated.View entering={FADE} key={`${market.id}-${tf}`}>
               <Chart
                 bars={shown} lastPrice={last?.c} type={chartType === 'line' || chartType === 'area' ? chartType : 'candles'} tf={tf} width={box.w - domW} height={box.h} sma={smaS} ema={emaS} showVolume={showVolume}
-                hlines={hlines[market.id]} tool={tool} magnet={magnet} alerts={alerts.filter((a) => a.marketId === market.id).map((a) => a.price)} onPlaceLine={app.addLine} onCrosshair={setCross}
+                hlines={hlines[market.id]} tool={tool} magnet={magnet} alerts={alertPrices} onPlaceLine={app.addLine} onCrosshair={setCross} latestKey={latestKey}
               />
             </Animated.View>
           )}
@@ -96,15 +122,24 @@ export default function ChartScreen() {
           )}
           {!focus && bars.length > 0 && (
             <>
-              <View style={{ position: 'absolute', left: 8, bottom: 80 }}><DrawToolbar /></View>
-              <View style={{ position: 'absolute', left: 10, bottom: 30, flexDirection: 'row', gap: 8 }}>
-                <IconButton icon={BookOpen} label="Depth of market" tone="card" active={showDom} onPress={() => app.set({ showDom: !showDom })} />
-                <IconButton icon={Bell} label="Price alerts" tone="card" onPress={() => r.push('/alert')} />
-                <IconButton icon={showVolume ? Eye : EyeOff} label="Toggle volume" tone="card" onPress={() => app.set({ showVolume: !showVolume })} />
+              <View style={{ position: 'absolute', left: 8, bottom: 28, flexDirection: 'row', gap: 8 }}>
+                <PressableScale onPress={() => r.push('/more')} haptic="selection" accessibilityLabel="DM Charts menu"
+                  style={{ width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: t.card, elevation: 4 }}>
+                  <Logo size={20} />
+                </PressableScale>
+                <IconButton size={34} icon={BookOpen} label="Depth of market" tone="card" active={showDom} onPress={() => app.set({ showDom: !showDom })} />
               </View>
+              <DrawToolbar boxW={box.w - domW} boxH={box.h} />
             </>
           )}
-          {tool === 'ruler' && <View style={{ position: 'absolute', bottom: 80, right: 66 }}><RulerBar /></View>}
+          {controls && bars.length > 0 && (
+            <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(400)} onTouchStart={wake}
+              style={{ position: 'absolute', right: 64, bottom: 28, gap: 8 }}>
+              <IconButton size={34} icon={ChevronsRight} label="Go to latest price" tone="card" onPress={() => setLatestKey((k) => k + 1)} />
+              <IconButton size={34} icon={showVolume ? Eye : EyeOff} label="Toggle volume" tone="card" onPress={() => app.set({ showVolume: !showVolume })} />
+            </Animated.View>
+          )}
+          {tool === 'ruler' && <View style={{ position: 'absolute', bottom: 120, right: 66 }}><RulerBar /></View>}
           {tool !== 'cursor' && (
             <View style={{ position: 'absolute', top: 8, alignSelf: 'center' }}><Badge label={tool === 'hline' ? 'Tap the chart to place a line' : tool === 'ruler' ? 'Drag across the chart to measure' : 'Tap two points on the chart'} tone="accent" /></View>
           )}
@@ -114,14 +149,12 @@ export default function ChartScreen() {
       </View>
 
       {!focus && (
-        <View style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingLeft: 16 }}>
-          <Timer size={20} color={t.mutedForeground} />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 12 }}>
-            {TIMEFRAMES.map((x) => <Chip key={x.sec} label={x.label} selected={x.sec === tf} onPress={() => app.setTf(x.sec)} />)}
-          </ScrollView>
+        <View onLayout={(e) => setFooterH(e.nativeEvent.layout.height)}>
+          <ChartRow onMoreTf={openTf} />
+          <BottomBar />
         </View>
       )}
-      {!focus && <BottomBar />}
+      {tfOpen && !focus && <TimeframeSheet bottom={footerH + 4} onClose={closeTf} />}
     </View>
   );
 }

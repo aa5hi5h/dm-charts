@@ -46,10 +46,10 @@ export function applyTick(bars: Bar[], tick: { c: number; t: number } | undefine
 
 export function stats24h(bars: Bar[], tfSec: number) {
   if (!bars.length) return null;
-  const n = Math.min(bars.length, Math.round(86400 / tfSec));
+  const n = Math.max(1, Math.min(bars.length, Math.round(86400 / tfSec))); // 3D / 1W: just the latest bar
   const win = bars.slice(-n);
   const base = win[0].o;
   const last = bars[bars.length - 1].c;
   const vol = win.reduce((s, b) => s + b.v * b.c, 0);
-  return { change: last - base, pct: ((last - base) / base) * 100, vol, full: n === Math.round(86400 / tfSec) };
+  return { change: last - base, pct: ((last - base) / base) * 100, vol, full: tfSec <= 86400 && n === Math.round(86400 / tfSec) };
 }

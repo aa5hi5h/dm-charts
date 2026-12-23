@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import {
   GestureDetector, useExclusiveGestures, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture,
 } from 'react-native-gesture-handler';
-import Animated, { cancelAnimation, useAnimatedReaction, useAnimatedStyle, useSharedValue, withDecay } from 'react-native-reanimated';
+import Animated, { cancelAnimation, useAnimatedReaction, useAnimatedStyle, useSharedValue, withDecay, withTiming } from 'react-native-reanimated';
 import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 import type { Bar } from '@/lib/api';
@@ -38,9 +38,10 @@ type Props = {
   alerts?: number[];
   onPlaceLine?: (d: Drawing) => void;
   onCrosshair?: (b: Bar | null) => void;
+  latestKey?: number; // bump to glide back to the newest candle
 };
 
-function ChartImpl({ bars, tf, width, height, compact, initialCount, sma, ema, showVolume = true, type = 'candles', lastPrice, hlines = [], tool = 'cursor', magnet, alerts = [], onPlaceLine, onCrosshair }: Props) {
+function ChartImpl({ bars, tf, width, height, compact, initialCount, sma, ema, showVolume = true, type = 'candles', lastPrice, hlines = [], tool = 'cursor', magnet, alerts = [], onPlaceLine, onCrosshair, latestKey = 0 }: Props) {
   const t = useTheme();
   const n = bars.length;
   const axisW = compact ? 0 : AXIS_W;
@@ -63,6 +64,11 @@ function ChartImpl({ bars, tf, width, height, compact, initialCount, sma, ema, s
 
   useEffect(() => { nSV.set(n); }, [n, nSV]);
   useEffect(() => { plotWSV.set(plotW); }, [plotW, plotWSV]);
+  useEffect(() => {
+    if (!latestKey) return;
+    cancelAnimation(offF);
+    offF.set(withTiming(-PAD_BARS + 2, { duration: 420 }));
+  }, [latestKey, offF]);
 
   // Only crossing a whole bar re-renders React; sub-bar motion is a transform on the UI thread.
   useAnimatedReaction(

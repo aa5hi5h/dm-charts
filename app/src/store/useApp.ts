@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { Drawing } from '@/lib/drawings';
-import { DEFAULT_WATCHLIST } from '@/lib/markets';
+import { DEFAULT_PINNED, DEFAULT_WATCHLIST } from '@/lib/markets';
 
 type Tool = 'cursor' | 'hline' | 'trend' | 'rect' | 'ruler';
 export type Alert = { id: string; marketId: string; price: number; above: boolean };
@@ -20,6 +20,9 @@ type State = {
   hlines: Record<string, Drawing[]>;
   focus: boolean;
   magnet: boolean;
+  pinnedTf: number[];
+  toggleTf: (s: number) => void;
+  toolPos: { x: number; y: number }; // draw rail: distance from the chart's left and bottom edges
   alerts: Alert[];
   addAlert: (a: Omit<Alert, 'id'>) => string;
   removeAlert: (id: string) => void;
@@ -40,6 +43,8 @@ export const useApp = create<State>()(
     (set, get) => ({
       marketId: 'btc:bybit', tf: 300, watchlist: DEFAULT_WATCHLIST, recents: [],
       showVolume: true, showDom: false, sma20: false, ema50: false, tool: 'cursor', hlines: {}, focus: false, magnet: false, alerts: [],
+      pinnedTf: DEFAULT_PINNED, toolPos: { x: 8, y: 110 },
+      toggleTf: (sec) => set((s) => ({ pinnedTf: s.pinnedTf.includes(sec) ? s.pinnedTf.filter((x) => x !== sec) : [...s.pinnedTf, sec].sort((a, b) => a - b) })),
       addAlert: (a) => { const id = `${Date.now()}`; set({ alerts: [...get().alerts, { ...a, id }] }); return id; },
       removeAlert: (id) => set((s) => ({ alerts: s.alerts.filter((x) => x.id !== id) })), chartType: 'candles', redo: {},
       setMarket: (id) => set((s) => ({ marketId: id, recents: [id, ...s.recents.filter((x) => x !== id)].slice(0, 5) })),
@@ -63,7 +68,7 @@ export const useApp = create<State>()(
     {
       name: 'dmcharts-v1',
       storage: createJSONStorage(() => AsyncStorage),
-      partialize: (s) => ({ marketId: s.marketId, tf: s.tf, watchlist: s.watchlist, recents: s.recents, showVolume: s.showVolume, showDom: s.showDom, sma20: s.sma20, ema50: s.ema50, chartType: s.chartType, magnet: s.magnet, alerts: s.alerts, hlines: s.hlines }),
+      partialize: (s) => ({ marketId: s.marketId, tf: s.tf, watchlist: s.watchlist, recents: s.recents, showVolume: s.showVolume, showDom: s.showDom, sma20: s.sma20, ema50: s.ema50, chartType: s.chartType, magnet: s.magnet, alerts: s.alerts, pinnedTf: s.pinnedTf, toolPos: s.toolPos, hlines: s.hlines }),
     },
   ),
 );

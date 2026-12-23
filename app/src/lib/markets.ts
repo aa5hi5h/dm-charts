@@ -44,7 +44,10 @@ export const COIN_COLORS: Record<string, string> = {
 };
 
 export type Tf = { label: string; sec: number };
+const min = (n: number): Tf => ({ label: `${n}m`, sec: n * 60 });
+const hr = (n: number): Tf => ({ label: `${n}h`, sec: n * 3600 });
+const day = (n: number, label = `${n}D`): Tf => ({ label, sec: n * 86400 });
 export const TIMEFRAMES: Tf[] = [
-  { label: '1m', sec: 60 }, { label: '5m', sec: 300 }, { label: '15m', sec: 900 }, { label: '30m', sec: 1800 },
-  { label: '1h', sec: 3600 }, { label: '4h', sec: 14400 }, { label: '1D', sec: 86400 },
+  ...[1, 2, 3, 5, 10, 15, 30].map(min), ...[1, 2, 4, 6, 8, 12].map(hr), day(1), day(3), day(7, '1W'),
 ];
+export const DEFAULT_PINNED = [60, 300, 900, 1800, 3600, 14400, 86400];

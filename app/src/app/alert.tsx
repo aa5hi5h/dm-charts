@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Trash2 } from 'lucide-react-native';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
@@ -12,7 +12,9 @@ import { Button, Chip, IconButton, Input, Text } from '@/ui';
 
 export default function AlertSheet() {
   const r = useRouter();
-  const { marketId, tf, alerts, addAlert, removeAlert } = useApp();
+  const { marketId: current, tf, alerts, addAlert, removeAlert } = useApp();
+  const { id } = useLocalSearchParams<{ id?: string }>(); // set when opened from a watchlist row
+  const marketId = id ?? current;
   const m = byId(marketId);
   const { bars } = useBars(m, tf, 300);
   const price = useLive((s) => s.ticks[m.scope]?.c) ?? bars[bars.length - 1]?.c;
